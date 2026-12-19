@@ -1,0 +1,19 @@
+node_modules/
+dist/
+
+# Editor and operating-system artifacts
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# Local environment and scratch files
+.env
+.env.*
+!.env.example
+*.log
+*.tmp
+*.scratch

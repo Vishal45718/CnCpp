@@ -1,0 +1,1056 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MemCanvas — C++ Chapter 7 Memory Lab</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'monospace'],
+          },
+          colors: {
+            canvas: '#09090b',
+            surface: '#111113',
+            surface2: '#18181b',
+            border: '#27272a',
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      background-color: #09090b;
+      color: #f4f4f5;
+      font-family: 'Inter', system-ui, sans-serif;
+      overflow-x: hidden;
+    }
+    .mem-cell {
+      transition: transform 0.22s ease, border-color 0.22s ease, box-shadow 0.22s ease, background-color 0.22s ease;
+    }
+    .mem-cell:hover {
+      transform: translateY(-2px);
+    }
+    .code-line {
+      transition: background-color 0.18s ease, border-color 0.18s ease;
+    }
+    .code-line-active {
+      background-color: rgba(99, 102, 241, 0.14);
+      border-left: 2px solid #6366f1;
+    }
+    .code-line-error {
+      background-color: rgba(244, 63, 94, 0.14);
+      border-left: 2px solid #f43f5e;
+    }
+    .code-line-warn {
+      background-color: rgba(245, 158, 11, 0.14);
+      border-left: 2px solid #f59e0b;
+    }
+    .code-line-ok {
+      background-color: rgba(16, 185, 129, 0.12);
+      border-left: 2px solid #10b981;
+    }
+    @keyframes pulseGlow {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(99, 102, 241, 0.35); }
+      50% { box-shadow: 0 0 18px 2px rgba(99, 102, 241, 0.2); }
+    }
+    .arrow-pulse {
+      animation: pulseGlow 2.4s infinite;
+    }
+    .fade-in {
+      animation: fadeIn 0.24s ease-out;
+    }
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    /* Custom subtle scrollbars */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #09090b; }
+    ::-webkit-scrollbar-thumb { background: #27272a; border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: #3f3f46; }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col lg:flex-row selection:bg-indigo-500/30 selection:text-indigo-200">
+
+  <!-- Left Sidebar Navigation -->
+  <aside class="w-full lg:w-72 shrink-0 bg-surface border-b lg:border-b-0 lg:border-r border-border flex flex-col">
+    <div class="p-5 border-b border-border flex items-center justify-between lg:block">
+      <div>
+        <div class="flex items-center gap-2.5">
+          <div class="w-7 h-7 rounded-lg bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center font-mono text-xs font-bold text-indigo-400">
+            0x
+          </div>
+          <h1 class="font-semibold tracking-tight text-zinc-100 text-base">MemCanvas</h1>
+        </div>
+        <p class="text-[11px] text-zinc-500 mt-1.5 font-mono">Stroustrup Ch. 7 · Memory Lab</p>
+      </div>
+      <div class="lg:mt-4">
+        <div class="flex items-center justify-between text-[11px] text-zinc-400 mb-1.5 font-mono">
+          <span>PROGRESS</span>
+          <span id="progress-label">0 / 6</span>
+        </div>
+        <div class="w-28 lg:w-full h-1.5 bg-zinc-800 rounded-full overflow-hidden">
+          <div id="progress-bar" class="h-full bg-indigo-500 transition-all duration-300" style="width: 0%"></div>
+        </div>
+      </div>
+    </div>
+
+    <nav id="sidebar-nav" class="flex lg:flex-col overflow-x-auto lg:overflow-x-visible p-2 lg:p-3 gap-1"></nav>
+
+    <div class="hidden lg:block mt-auto p-4 border-t border-border text-[11px] text-zinc-500 leading-relaxed">
+      <div class="flex items-center gap-2 mb-1.5 text-zinc-400 font-medium">
+        <span class="w-2 h-2 rounded-full bg-indigo-400"></span> Pointers (8 B)
+        <span class="w-2 h-2 rounded-full bg-emerald-400 ml-2"></span> Refs (Alias)
+      </div>
+      <div class="flex items-center gap-2 text-zinc-400 font-medium">
+        <span class="w-2 h-2 rounded-full bg-amber-400"></span> UB / Warning
+        <span class="w-2 h-2 rounded-full bg-rose-400 ml-2"></span> Error
+      </div>
+    </div>
+  </aside>
+
+  <!-- Main Workspace -->
+  <main class="flex-1 flex flex-col min-w-0">
+    <!-- Top Header Bar -->
+    <header class="px-5 lg:px-8 py-4 border-b border-border bg-canvas/80 backdrop-blur sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <div class="flex items-center gap-2">
+          <span id="module-badge" class="text-[11px] font-mono px-2 py-0.5 rounded bg-zinc-800 text-zinc-300 border border-zinc-700">MODULE 1 / 6</span>
+          <span id="module-section" class="text-[11px] font-mono text-zinc-500">§7.2</span>
+        </div>
+        <h2 id="module-title" class="text-lg lg:text-xl font-semibold text-zinc-100 mt-1">Pointers &amp; nullptr</h2>
+      </div>
+      <div class="flex items-center gap-2">
+        <button id="mark-complete-btn" onclick="toggleCurrentComplete()" class="px-3 py-1.5 rounded-lg text-xs font-medium border border-border bg-surface hover:bg-surface2 text-zinc-300 transition flex items-center gap-1.5 cursor-pointer">
+          <span id="mark-complete-icon">○</span>
+          <span id="mark-complete-text">Mark mastered</span>
+        </button>
+        <div class="flex items-center border border-border rounded-lg overflow-hidden bg-surface">
+          <button id="prev-btn" onclick="navigateModule(-1)" class="px-3 py-1.5 text-xs text-zinc-300 hover:bg-surface2 disabled:opacity-30 disabled:cursor-not-allowed transition cursor-pointer">← Prev</button>
+          <div class="w-px h-4 bg-border"></div>
+          <button id="next-btn" onclick="navigateModule(1)" class="px-3 py-1.5 text-xs text-zinc-300 hover:bg-surface2 disabled:opacity-30 disabled:cursor-not-allowed transition cursor-pointer">Next →</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Dynamic Split View Container -->
+    <section id="module-container" class="flex-1 p-5 lg:p-8 max-w-7xl w-full mx-auto fade-in"></section>
+  </main>
+
+  <script>
+    // =========================================================================
+    // STATE & MODULE METADATA
+    // =========================================================================
+    const MODULES = [
+      { id: 0, num: '01', title: 'Pointers & nullptr', section: '§7.2 · §7.2.1 · §7.2.2', accent: 'indigo' },
+      { id: 1, num: '02', title: 'Arrays, Decay & C-Strings', section: '§7.3 · §7.3.2 · §7.4.3', accent: 'indigo' },
+      { id: 2, num: '03', title: 'Pointer Arithmetic', section: '§7.4 · §7.4.1', accent: 'amber' },
+      { id: 3, num: '04', title: 'const & Pointers Matrix', section: '§7.5', accent: 'rose' },
+      { id: 4, num: '05', title: 'References & Move', section: '§7.7 · §7.7.1 · §7.7.2', accent: 'emerald' },
+      { id: 5, num: '06', title: 'Pointers vs Refs Arena', section: '§7.7.4 · §7.8', accent: 'emerald' },
+    ];
+
+    let currentModule = 0;
+    const completed = new Set();
+
+    // Module 1 state: Pointers & nullptr
+    const m1 = {
+      x: 42,
+      y: 99,
+      pTarget: 'x', // 'x' | 'y' | null
+      vpTarget: null, // 'x' | null
+      activeLine: 2,
+      status: { type: 'info', title: 'Initialized', msg: 'int* p holds 0x1000 (address of x). sizeof(p) is 8 bytes on 64-bit systems, while sizeof(x) is 4 bytes.' },
+    };
+
+    // Module 2 state: Arrays, Decay & C-Strings
+    const m2 = {
+      text: 'Hi',
+      decayed: false,
+      activeLine: 0,
+    };
+
+    // Module 3 state: Pointer Arithmetic
+    const m3 = {
+      type: 'int', // 'char' | 'int' | 'double'
+      index: 0,
+      baseAddr: 0x2000,
+      values: {
+        char: ["'A'", "'B'", "'C'", "'D'", "'E'"],
+        int: ['10', '20', '30', '40', '50'],
+        double: ['1.5', '2.5', '3.5', '4.5', '5.5'],
+      },
+      sizes: { char: 1, int: 4, double: 8 },
+      activeLine: 2,
+    };
+
+    // Module 4 state: const & Pointers Matrix
+    const m4 = {
+      mode: 0, // 0: int*, 1: const int*, 2: int* const, 3: const int* const
+      x: 10,
+      y: 20,
+      target: 'x',
+      lastAction: null, // { ok, msg, action }
+    };
+
+    // Module 5 state: References & Move Semantics
+    const m5 = {
+      tab: 'lvalue', // 'lvalue' | 'rvalue'
+      x: 10,
+      y: 55,
+      rStatus: { type: 'info', msg: 'int& r is permanently bound to x (0x1000). It is not a separate object in memory.' },
+      vecMode: 'initial', // 'initial' | 'copy' | 'move'
+    };
+
+    // Module 6 state: Quiz Arena
+    const QUIZ = [
+      {
+        q: 'A function parameter represents an optional object — "no object" (nullptr) is a valid input.',
+        answer: 'T*',
+        why: 'Stroustrup §7.7.4: References cannot be null. Use a pointer (T*) and pass nullptr when "no object" is a reasonable option.'
+      },
+      {
+        q: 'Pass a large read-only struct (e.g., Matrix) to a function without copying it and guaranteeing it cannot be modified.',
+        answer: 'const T&',
+        why: 'Stroustrup §7.7.1 / §7.8: Prefer const reference arguments for large objects you do not need to modify—no copy overhead, no null checks needed.'
+      },
+      {
+        q: 'A variable must start pointing to node A, and then reseat to point to node B inside a loop.',
+        answer: 'T*',
+        why: 'Stroustrup §7.7.4: A reference cannot be reseated after initialization. Whenever you need to change which object you refer to, use a pointer.'
+      },
+      {
+        q: 'A constructor or sink function receives a temporary object so it can pilfer its heap buffer instead of deep-copying.',
+        answer: 'T&&',
+        why: 'Stroustrup §7.7.2: Rvalue references (T&&) bind to temporaries so move operations can cheaply transfer ownership of resources.'
+      },
+      {
+        q: 'A function like swap(a, b) or increment(x) must mutate the caller’s existing variable, and null is never valid.',
+        answer: 'T&',
+        why: 'Stroustrup §7.7.1 / §7.7.4: Use a non-const lvalue reference (T&) when mutation is required and the caller must always provide a valid object.'
+      },
+    ];
+    const m6 = {
+      index: 0,
+      selected: null,
+      score: 0,
+      answered: {},
+    };
+
+    // =========================================================================
+    // HELPERS
+    // =========================================================================
+    function hex(n) {
+      return '0x' + n.toString(16).toUpperCase().padStart(4, '0');
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+    }
+
+    function codeBlock(lines, activeIdx = -1, tone = 'active') {
+      const clsMap = {
+        active: 'code-line-active',
+        error: 'code-line-error',
+        warn: 'code-line-warn',
+        ok: 'code-line-ok',
+      };
+      const cls = clsMap[tone] || 'code-line-active';
+      return `
+        <div class="bg-[#0b0b0e] border border-border rounded-xl overflow-hidden font-mono text-xs leading-6">
+          <div class="px-3.5 py-2 border-b border-border flex items-center justify-between bg-surface2/60">
+            <span class="text-zinc-400">main.cpp</span>
+            <span class="text-[10px] text-zinc-500">C++11</span>
+          </div>
+          <div class="py-2 overflow-x-auto">
+            ${lines.map((line, i) => `
+              <div class="code-line px-4 flex gap-4 ${i === activeIdx ? cls : 'border-l-2 border-transparent'}">
+                <span class="text-zinc-600 select-none w-4 text-right shrink-0">${i + 1}</span>
+                <pre class="text-zinc-200 whitespace-pre">${escapeHtml(line)}</pre>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    function statusBanner(type, title, msg) {
+      const styles = {
+        info: 'bg-indigo-500/10 border-indigo-500/30 text-indigo-200',
+        ok: 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200',
+        warn: 'bg-amber-500/10 border-amber-500/30 text-amber-200',
+        error: 'bg-rose-500/10 border-rose-500/30 text-rose-200',
+      };
+      const dot = {
+        info: 'bg-indigo-400',
+        ok: 'bg-emerald-400',
+        warn: 'bg-amber-400',
+        error: 'bg-rose-400',
+      };
+      return `
+        <div class="rounded-xl border p-3.5 text-xs leading-relaxed ${styles[type] || styles.info}">
+          <div class="flex items-center gap-2 font-semibold mb-1">
+            <span class="w-1.5 h-1.5 rounded-full ${dot[type] || dot.info}"></span>
+            <span>${escapeHtml(title)}</span>
+          </div>
+          <p class="opacity-90">${escapeHtml(msg)}</p>
+        </div>
+      `;
+    }
+
+    function markComplete(id) {
+      completed.add(id);
+      renderChrome();
+    }
+
+    function toggleCurrentComplete() {
+      if (completed.has(currentModule)) completed.delete(currentModule);
+      else completed.add(currentModule);
+      renderChrome();
+    }
+
+    function selectModule(id) {
+      currentModule = id;
+      renderAll();
+    }
+
+    function navigateModule(delta) {
+      const next = currentModule + delta;
+      if (next >= 0 && next < MODULES.length) {
+        currentModule = next;
+        renderAll();
+      }
+    }
+
+    // =========================================================================
+    // CHROME (SIDEBAR + HEADER)
+    // =========================================================================
+    function renderChrome() {
+      const nav = document.getElementById('sidebar-nav');
+      nav.innerHTML = MODULES.map(m => {
+        const active = m.id === currentModule;
+        const done = completed.has(m.id);
+        return `
+          <button onclick="selectModule(${m.id})"
+            class="flex items-center gap-3 px-3 py-2.5 rounded-lg text-left transition whitespace-nowrap lg:whitespace-normal shrink-0 cursor-pointer border
+            ${active ? 'bg-surface2 border-zinc-700 text-zinc-100' : 'bg-transparent border-transparent text-zinc-400 hover:bg-surface2/50 hover:text-zinc-200'}">
+            <span class="font-mono text-[11px] w-6 h-6 rounded flex items-center justify-center shrink-0 border
+              ${done ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-400' : active ? 'bg-indigo-500/15 border-indigo-500/40 text-indigo-400' : 'bg-zinc-900 border-zinc-800 text-zinc-500'}">
+              ${done ? '✓' : m.num}
+            </span>
+            <div class="min-w-0">
+              <div class="text-xs font-medium truncate">${m.title}</div>
+              <div class="text-[10px] text-zinc-500 font-mono hidden lg:block">${m.section}</div>
+            </div>
+          </button>
+        `;
+      }).join('');
+
+      const mod = MODULES[currentModule];
+      document.getElementById('module-badge').textContent = `MODULE ${currentModule + 1} / ${MODULES.length}`;
+      document.getElementById('module-section').textContent = mod.section;
+      document.getElementById('module-title').textContent = mod.title;
+
+      document.getElementById('prev-btn').disabled = currentModule === 0;
+      document.getElementById('next-btn').disabled = currentModule === MODULES.length - 1;
+
+      const doneCount = completed.size;
+      document.getElementById('progress-label').textContent = `${doneCount} / ${MODULES.length}`;
+      document.getElementById('progress-bar').style.width = `${(doneCount / MODULES.length) * 100}%`;
+
+      const isDone = completed.has(currentModule);
+      document.getElementById('mark-complete-icon').textContent = isDone ? '✓' : '○';
+      document.getElementById('mark-complete-icon').className = isDone ? 'text-emerald-400' : 'text-zinc-500';
+      document.getElementById('mark-complete-text').textContent = isDone ? 'Mastered' : 'Mark mastered';
+    }
+
+    // =========================================================================
+    // MODULE 1: POINTERS & nullptr
+    // =========================================================================
+    function m1Action(act) {
+      if (act === 'p_x') {
+        m1.pTarget = 'x';
+        m1.activeLine = 2;
+        m1.status = { type: 'info', title: 'p = &x', msg: 'Pointer p now stores 0x1000, the address of x. Indirection (*p) reads/writes x.' };
+      } else if (act === 'p_y') {
+        m1.pTarget = 'y';
+        m1.activeLine = 3;
+        m1.status = { type: 'info', title: 'p = &y', msg: 'Pointer p reseated to 0x1004 (address of y). Notice p itself stayed at 0x1008.' };
+      } else if (act === 'p_null') {
+        m1.pTarget = null;
+        m1.activeLine = 4;
+        m1.status = { type: 'warn', title: 'p = nullptr', msg: 'p holds the null pointer literal (no object). Dereferencing *p now would cause a crash / UB.' };
+      } else if (act === 'deref_write') {
+        if (!m1.pTarget) {
+          m1.activeLine = 5;
+          m1.status = { type: 'error', title: 'Runtime Crash / UB', msg: 'Cannot execute *p = 77 because p is nullptr! Always check if (p != nullptr) before dereferencing.' };
+        } else {
+          m1[m1.pTarget] = 77;
+          m1.activeLine = 5;
+          m1.status = { type: 'ok', title: `*p = 77 → ${m1.pTarget} updated`, msg: `Followed the arrow from p to ${m1.pTarget === 'x' ? '0x1000' : '0x1004'} and wrote 77 directly into ${m1.pTarget}.` };
+        }
+      } else if (act === 'vp_x') {
+        m1.vpTarget = 'x';
+        m1.activeLine = 6;
+        m1.status = { type: 'info', title: 'vp = &x (void*)', msg: 'Any object pointer implicitly converts to void*. It stores 0x1000, but forgets the type (int).' };
+      } else if (act === 'try_vp') {
+        m1.activeLine = 7;
+        m1.status = { type: 'error', title: 'Compile Error: cannot dereference void*', msg: 'Stroustrup §7.2.1: The compiler does not know the size or type of the object at void* vp, so *vp and ++vp are illegal.' };
+      } else if (act === 'cast_vp') {
+        m1.vpTarget = 'x';
+        m1.pTarget = 'x';
+        m1.activeLine = 8;
+        m1.status = { type: 'ok', title: 'static_cast<int*>(vp) succeeded', msg: 'Explicitly restored the int* type information back into p. Now *p is valid again.' };
+      }
+      markComplete(0);
+      renderModule();
+    }
+
+    function renderModule1() {
+      const pVal = m1.pTarget === 'x' ? '0x1000' : m1.pTarget === 'y' ? '0x1004' : 'nullptr';
+      const vpVal = m1.vpTarget === 'x' ? '0x1000' : 'nullptr';
+      const arrowTargetX = m1.pTarget === 'x' ? 76 : m1.pTarget === 'y' ? 236 : null;
+
+      const lines = [
+        'int x = 42;                         // 0x1000 (4 bytes)',
+        'int y = 99;                         // 0x1004 (4 bytes)',
+        'int* p = &x;                        // 0x1008 (8 bytes)',
+        'p = &y;',
+        'p = nullptr;',
+        '*p = 77;                            // dereference',
+        'void* vp = &x;                      // untyped address',
+        '*vp;                                // ERROR!',
+        'p = static_cast<int*>(vp);          // restore type',
+      ];
+      const tone = m1.status.type === 'error' ? 'error' : m1.status.type === 'warn' ? 'warn' : m1.status.type === 'ok' ? 'ok' : 'active';
+
+      return `
+        <div class="grid grid-cols-1 xl:grid-cols-12 gap-6">
+          <!-- Memory Grid -->
+          <div class="xl:col-span-7 bg-surface border border-border rounded-2xl p-5 lg:p-6 flex flex-col">
+            <div class="flex items-center justify-between mb-5">
+              <span class="text-xs font-mono text-zinc-400">BYTE-LEVEL MEMORY GRID</span>
+              <span class="text-[11px] font-mono text-zinc-500">64-bit arch · sizeof(T*) = 8 B</span>
+            </div>
+
+            <!-- Targets Row -->
+            <div class="grid grid-cols-2 gap-4 max-w-md mx-auto w-full">
+              <div class="mem-cell rounded-xl border ${m1.pTarget === 'x' ? 'border-indigo-500/70 bg-indigo-500/5 arrow-pulse' : 'border-border bg-canvas'} p-4">
+                <div class="flex justify-between items-center text-[10px] font-mono text-zinc-500 mb-2">
+                  <span>0x1000</span><span>4 bytes</span>
+                </div>
+                <div class="text-xs font-mono text-zinc-400">int <span class="text-zinc-100 font-semibold">x</span></div>
+                <div class="text-2xl font-mono font-bold text-zinc-100 mt-1">${m1.x}</div>
+              </div>
+              <div class="mem-cell rounded-xl border ${m1.pTarget === 'y' ? 'border-indigo-500/70 bg-indigo-500/5 arrow-pulse' : 'border-border bg-canvas'} p-4">
+                <div class="flex justify-between items-center text-[10px] font-mono text-zinc-500 mb-2">
+                  <span>0x1004</span><span>4 bytes</span>
+                </div>
+                <div class="text-xs font-mono text-zinc-400">int <span class="text-zinc-100 font-semibold">y</span></div>
+                <div class="text-2xl font-mono font-bold text-zinc-100 mt-1">${m1.y}</div>
+              </div>
+            </div>
+
+            <!-- SVG Arrow Connector -->
+            <div class="max-w-md mx-auto w-full h-20 relative">
+              <svg viewBox="0 0 320 80" class="w-full h-full overflow-visible">
+                <defs>
+                  <marker id="arr-indigo" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                    <path d="M 0 1 L 10 5 L 0 9 z" fill="#818cf8" />
+                  </marker>
+                  <marker id="arr-zinc" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                    <path d="M 0 1 L 10 5 L 0 9 z" fill="#71717a" />
+                  </marker>
+                </defs>
+                ${arrowTargetX ? `
+                  <path d="M 76 76 C 76 40, ${arrowTargetX} 42, ${arrowTargetX} 6"
+                    fill="none" stroke="#818cf8" stroke-width="2.2" marker-end="url(#arr-indigo)" />
+                ` : `
+                  <line x1="76" y1="76" x2="76" y2="46" stroke="#f59e0b" stroke-width="2" stroke-dasharray="4 3" />
+                  <text x="76" y="38" text-anchor="middle" fill="#fbbf24" font-family="JetBrains Mono" font-size="11">⊥ null</text>
+                `}
+                ${m1.vpTarget === 'x' ? `
+                  <path d="M 244 76 C 244 48, 96 48, 96 6"
+                    fill="none" stroke="#71717a" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#arr-zinc)" />
+                ` : ''}
+              </svg>
+            </div>
+
+            <!-- Pointers Row -->
+            <div class="grid grid-cols-2 gap-4 max-w-md mx-auto w-full">
+              <div class="mem-cell rounded-xl border ${m1.pTarget ? 'border-indigo-500/50 bg-indigo-500/10' : 'border-amber-500/50 bg-amber-500/10'} p-4">
+                <div class="flex justify-between items-center text-[10px] font-mono text-zinc-400 mb-2">
+                  <span>0x1008</span><span>8 bytes</span>
+                </div>
+                <div class="text-xs font-mono text-indigo-300">int* <span class="text-zinc-100 font-semibold">p</span></div>
+                <div class="text-lg font-mono font-semibold mt-1 ${m1.pTarget ? 'text-indigo-200' : 'text-amber-300'}">${pVal}</div>
+              </div>
+              <div class="mem-cell rounded-xl border border-zinc-700 bg-canvas p-4">
+                <div class="flex justify-between items-center text-[10px] font-mono text-zinc-500 mb-2">
+                  <span>0x1010</span><span>8 bytes</span>
+                </div>
+                <div class="text-xs font-mono text-zinc-400">void* <span class="text-zinc-100 font-semibold">vp</span></div>
+                <div class="text-lg font-mono font-semibold text-zinc-300 mt-1">${vpVal}</div>
+              </div>
+            </div>
+
+            <div class="mt-6">
+              ${statusBanner(m1.status.type, m1.status.title, m1.status.msg)}
+            </div>
+          </div>
+
+          <!-- Controls + Code -->
+          <div class="xl:col-span-5 flex flex-col gap-5">
+            <div class="bg-surface border border-border rounded-2xl p-5">
+              <div class="text-xs font-mono text-zinc-400 mb-3">INTERACTIVE OPERATIONS</div>
+              <div class="grid grid-cols-2 gap-2">
+                <button onclick="m1Action('p_x')" class="px-3 py-2 rounded-lg text-xs font-mono bg-surface2 hover:bg-indigo-500/20 border border-border hover:border-indigo-500/40 text-zinc-200 transition cursor-pointer">p = &amp;x</button>
+                <button onclick="m1Action('p_y')" class="px-3 py-2 rounded-lg text-xs font-mono bg-surface2 hover:bg-indigo-500/20 border border-border hover:border-indigo-500/40 text-zinc-200 transition cursor-pointer">p = &amp;y</button>
+                <button onclick="m1Action('p_null')" class="px-3 py-2 rounded-lg text-xs font-mono bg-surface2 hover:bg-amber-500/20 border border-border hover:border-amber-500/40 text-amber-200 transition cursor-pointer">p = nullptr</button>
+                <button onclick="m1Action('deref_write')" class="px-3 py-2 rounded-lg text-xs font-mono bg-surface2 hover:bg-emerald-500/20 border border-border hover:border-emerald-500/40 text-emerald-200 transition cursor-pointer">*p = 77</button>
+                <button onclick="m1Action('vp_x')" class="px-3 py-2 rounded-lg text-xs font-mono bg-surface2 hover:bg-zinc-700 border border-border text-zinc-200 transition cursor-pointer">vp = &amp;x</button>
+                <button onclick="m1Action('try_vp')" class="px-3 py-2 rounded-lg text-xs font-mono bg-surface2 hover:bg-rose-500/20 border border-border hover:border-rose-500/40 text-rose-300 transition cursor-pointer">Try *vp (Error)</button>
+                <button onclick="m1Action('cast_vp')" class="col-span-2 px-3 py-2 rounded-lg text-xs font-mono bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/40 text-indigo-200 transition cursor-pointer">static_cast&lt;int*&gt;(vp)</button>
+              </div>
+            </div>
+            ${codeBlock(lines, m1.activeLine, tone)}
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // MODULE 2: ARRAYS, DECAY & C-STRINGS
+    // =========================================================================
+    function m2SetText(val) {
+      m2.text = val.slice(0, 8);
+      m2.activeLine = 0;
+      markComplete(1);
+      renderModule();
+    }
+
+    function m2ToggleDecay() {
+      m2.decayed = !m2.decayed;
+      m2.activeLine = m2.decayed ? 3 : 1;
+      markComplete(1);
+      renderModule();
+    }
+
+    function renderModule2() {
+      const chars = m2.text.split('');
+      const bytes = [...chars, '\\0'];
+      const arrSize = bytes.length;
+      const base = 0x3000;
+
+      const lines = [
+        `char s[] = "${m2.text}";                 // ${arrSize} bytes (includes '\\0')`,
+        `sizeof(s);                          // == ${arrSize}`,
+        `void f(char* p) {                   // array decays to pointer!`,
+        `  sizeof(p);                        // == 8 (size LOST)`,
+        `}`,
+      ];
+
+      return `
+        <div class="grid grid-cols-1 xl:grid-cols-12 gap-6">
+          <div class="xl:col-span-7 bg-surface border border-border rounded-2xl p-5 lg:p-6 flex flex-col">
+            <div class="flex items-center justify-between mb-4">
+              <span class="text-xs font-mono text-zinc-400">CONTIGUOUS C-STRING LAYOUT</span>
+              <span class="text-[11px] font-mono ${m2.decayed ? 'text-amber-400' : 'text-emerald-400'}">
+                ${m2.decayed ? 'DECAYED: char* p' : 'ARRAY: char s[' + arrSize + ']'}
+              </span>
+            </div>
+
+            <div class="mb-5">
+              <label class="block text-[11px] font-mono text-zinc-500 mb-1.5">Edit char s[] (max 8 chars):</label>
+              <input type="text" maxlength="8" value="${escapeHtml(m2.text)}"
+                oninput="m2SetText(this.value)"
+                class="w-full max-w-xs px-3 py-2 rounded-lg bg-canvas border border-border focus:border-indigo-500 focus:outline-none font-mono text-sm text-zinc-100" />
+            </div>
+
+            <!-- Contiguous Byte Cells -->
+            <div class="flex flex-wrap gap-2 py-2">
+              ${bytes.map((ch, idx) => {
+                const isNull = idx === bytes.length - 1;
+                return `
+                  <div class="mem-cell w-16 rounded-xl border p-2.5 text-center ${isNull ? 'border-amber-500/50 bg-amber-500/10' : 'border-border bg-canvas'}">
+                    <div class="text-[9px] font-mono text-zinc-500">${hex(base + idx)}</div>
+                    <div class="text-base font-mono font-bold mt-1 ${isNull ? 'text-amber-300' : 'text-zinc-100'}">${isNull ? '\\0' : escapeHtml(ch)}</div>
+                    <div class="text-[9px] font-mono text-zinc-500 mt-1">s[${idx}]</div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+
+            <!-- Decay Comparison -->
+            <div class="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div class="rounded-xl border p-4 ${!m2.decayed ? 'border-emerald-500/50 bg-emerald-500/10' : 'border-border bg-canvas opacity-60'}">
+                <div class="text-[10px] font-mono text-zinc-400">INSIDE main()</div>
+                <div class="text-sm font-mono font-semibold text-zinc-100 mt-1">sizeof(s) == <span class="text-emerald-400">${arrSize} bytes</span></div>
+                <div class="text-[11px] text-zinc-400 mt-1">Compiler knows exact array bound including null terminator.</div>
+              </div>
+              <div class="rounded-xl border p-4 ${m2.decayed ? 'border-amber-500/50 bg-amber-500/10' : 'border-border bg-canvas opacity-60'}">
+                <div class="text-[10px] font-mono text-zinc-400">INSIDE void f(char* p)</div>
+                <div class="text-sm font-mono font-semibold text-zinc-100 mt-1">sizeof(p) == <span class="text-amber-400">8 bytes</span></div>
+                <div class="text-[11px] text-zinc-400 mt-1">Array decayed to pointer to s[0] (${hex(base)}). Bound is lost.</div>
+              </div>
+            </div>
+
+            <div class="mt-5">
+              ${statusBanner(
+                m2.decayed ? 'warn' : 'info',
+                m2.decayed ? 'Array-to-Pointer Decay Active' : 'Zero-Terminated Array',
+                m2.decayed
+                  ? 'Passing s to f(char* p) passes only 0x3000. Functions must rely on the trailing \\0 (or an explicit size parameter) to know where the array ends.'
+                  : 'String literals are const char[N] including the hidden \\0 byte. Raw string literals R"(...)" avoid backslash escaping.'
+              )}
+            </div>
+          </div>
+
+          <div class="xl:col-span-5 flex flex-col gap-5">
+            <div class="bg-surface border border-border rounded-2xl p-5">
+              <div class="text-xs font-mono text-zinc-400 mb-3">SIMULATE FUNCTION CALL</div>
+              <button onclick="m2ToggleDecay()"
+                class="w-full px-4 py-2.5 rounded-lg text-xs font-mono border transition cursor-pointer
+                ${m2.decayed ? 'bg-amber-500/20 border-amber-500/50 text-amber-200' : 'bg-indigo-500/15 border-indigo-500/40 text-indigo-200 hover:bg-indigo-500/25'}">
+                ${m2.decayed ? '← Return to main() (char s[])' : 'Pass to void f(char* p) →'}
+              </button>
+            </div>
+            ${codeBlock(lines, m2.activeLine, m2.decayed ? 'warn' : 'active')}
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // MODULE 3: POINTER ARITHMETIC
+    // =========================================================================
+    function m3SetType(t) {
+      m3.type = t;
+      m3.index = 0;
+      m3.activeLine = 0;
+      markComplete(2);
+      renderModule();
+    }
+
+    function m3Step(delta) {
+      m3.index = Math.max(-1, Math.min(6, m3.index + delta));
+      m3.activeLine = delta > 0 ? 2 : 3;
+      markComplete(2);
+      renderModule();
+    }
+
+    function m3Reset() {
+      m3.index = 0;
+      m3.activeLine = 1;
+      renderModule();
+    }
+
+    function renderModule3() {
+      const sz = m3.sizes[m3.type];
+      const vals = m3.values[m3.type];
+      const curAddr = m3.baseAddr + m3.index * sz;
+      const isOOB = m3.index < 0 || m3.index >= 5;
+      const isOnePast = m3.index === 5;
+
+      const lines = [
+        `${m3.type} arr[5] = { ${vals.join(', ')} };`,
+        `${m3.type}* p = arr;                    // ${hex(m3.baseAddr)}`,
+        `++p;                                // +${sz} bytes`,
+        `--p;                                // -${sz} bytes`,
+        `ptrdiff_t diff = p - arr;           // == ${m3.index}`,
+        `// p[i] == *(p + i)`,
+      ];
+
+      return `
+        <div class="grid grid-cols-1 xl:grid-cols-12 gap-6">
+          <div class="xl:col-span-7 bg-surface border border-border rounded-2xl p-5 lg:p-6 flex flex-col">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+              <span class="text-xs font-mono text-zinc-400">SCALED POINTER ARITHMETIC</span>
+              <div class="flex gap-1 bg-canvas border border-border rounded-lg p-1">
+                ${['char', 'int', 'double'].map(t => `
+                  <button onclick="m3SetType('${t}')"
+                    class="px-2.5 py-1 rounded text-[11px] font-mono transition cursor-pointer
+                    ${m3.type === t ? 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/40' : 'text-zinc-400 hover:text-zinc-200 border border-transparent'}">
+                    ${t} (${m3.sizes[t]}B)
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+
+            <!-- Array cells + One-past-end slot -->
+            <div class="grid grid-cols-3 sm:grid-cols-6 gap-2 py-3">
+              ${[0, 1, 2, 3, 4, 5].map(i => {
+                const isEnd = i === 5;
+                const active = m3.index === i;
+                return `
+                  <div class="mem-cell rounded-xl border p-2.5 text-center relative
+                    ${active ? (isEnd ? 'border-amber-500 bg-amber-500/15' : 'border-indigo-500 bg-indigo-500/15 arrow-pulse') : (isEnd ? 'border-dashed border-zinc-700 bg-canvas/50' : 'border-border bg-canvas')}">
+                    ${active ? `<div class="absolute -top-2.5 left-1/2 -translate-x-1/2 text-[9px] font-mono px-1.5 py-0.5 rounded ${isEnd ? 'bg-amber-500 text-black' : 'bg-indigo-500 text-white'} font-bold">p</div>` : ''}
+                    <div class="text-[9px] font-mono text-zinc-500">${hex(m3.baseAddr + i * sz)}</div>
+                    <div class="text-sm font-mono font-bold mt-1 ${isEnd ? 'text-zinc-500' : 'text-zinc-100'}">${isEnd ? 'END' : vals[i]}</div>
+                    <div class="text-[9px] font-mono text-zinc-500 mt-1">${isEnd ? 'one-past' : 'arr[' + i + ']'}</div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+
+            <!-- Formula Box -->
+            <div class="mt-4 bg-canvas border border-border rounded-xl p-4 font-mono text-xs flex flex-col gap-1.5">
+              <div class="text-zinc-500">LIVE ADDRESS FORMULA</div>
+              <div class="text-zinc-100">
+                addr = ${hex(m3.baseAddr)} + (${m3.index}) × sizeof(${m3.type}) [${sz}] = <span class="${isOOB ? 'text-amber-400' : 'text-indigo-400'} font-bold">${hex(curAddr)}</span>
+              </div>
+              <div class="text-zinc-400">ptrdiff_t (p - arr) = <span class="text-zinc-100 font-semibold">${m3.index}</span> element(s)</div>
+            </div>
+
+            <div class="mt-4">
+              ${statusBanner(
+                isOOB ? 'warn' : 'ok',
+                isOnePast ? 'One-past-the-end (valid to point, UB to dereference)' : isOOB ? 'Undefined Behavior (Out of Bounds!)' : `Valid element: *p == ${vals[m3.index]}`,
+                isOnePast
+                  ? 'Stroustrup §7.4: Taking &arr[5] is guaranteed to work for loop termination (p != end), but reading or writing *p is Undefined Behavior.'
+                  : isOOB
+                    ? 'Pointing before arr[0] or beyond one-past-the-end is Undefined Behavior!'
+                    : `Each ++p advances the address by ${sz} bytes (sizeof(${m3.type})), not 1 byte.`
+              )}
+            </div>
+          </div>
+
+          <div class="xl:col-span-5 flex flex-col gap-5">
+            <div class="bg-surface border border-border rounded-2xl p-5">
+              <div class="text-xs font-mono text-zinc-400 mb-3">STEPPER CONTROLS</div>
+              <div class="grid grid-cols-2 gap-2">
+                <button onclick="m3Step(1)" class="px-3 py-2 rounded-lg text-xs font-mono bg-surface2 hover:bg-indigo-500/20 border border-border hover:border-indigo-500/40 text-zinc-100 transition cursor-pointer">++p</button>
+                <button onclick="m3Step(-1)" class="px-3 py-2 rounded-lg text-xs font-mono bg-surface2 hover:bg-indigo-500/20 border border-border hover:border-indigo-500/40 text-zinc-100 transition cursor-pointer">--p</button>
+                <button onclick="m3Step(2)" class="px-3 py-2 rounded-lg text-xs font-mono bg-surface2 hover:bg-amber-500/20 border border-border hover:border-amber-500/40 text-amber-200 transition cursor-pointer">p += 2</button>
+                <button onclick="m3Reset()" class="px-3 py-2 rounded-lg text-xs font-mono bg-surface2 hover:bg-zinc-700 border border-border text-zinc-300 transition cursor-pointer">Reset (p = arr)</button>
+              </div>
+            </div>
+            ${codeBlock(lines, m3.activeLine, isOOB ? 'warn' : 'active')}
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // MODULE 4: const & POINTERS MATRIX
+    // =========================================================================
+    const M4_MODES = [
+      { decl: 'int* p = &x;', rule: 'p is a pointer to int (mutable pointer, mutable data).', dataConst: false, ptrConst: false },
+      { decl: 'const int* p = &x;', rule: 'p is a pointer to const int (mutable pointer, read-only data).', dataConst: true, ptrConst: false },
+      { decl: 'int* const p = &x;', rule: 'p is a const pointer to int (locked arrow, mutable data).', dataConst: false, ptrConst: true },
+      { decl: 'const int* const p = &x;', rule: 'p is a const pointer to const int (both locked).', dataConst: true, ptrConst: true },
+    ];
+
+    function m4SelectMode(idx) {
+      m4.mode = idx;
+      m4.lastAction = null;
+      markComplete(3);
+      renderModule();
+    }
+
+    function m4Try(kind) {
+      const cfg = M4_MODES[m4.mode];
+      if (kind === 'data') {
+        if (cfg.dataConst) {
+          m4.lastAction = { ok: false, title: 'Compile Error: read-only location', msg: `Cannot execute *p = 99 because "${cfg.decl}" promises the data pointed to is const.` };
+        } else {
+          m4[m4.target] = m4[m4.target] === 99 ? (m4.target === 'x' ? 10 : 20) : 99;
+          m4.lastAction = { ok: true, title: `*p = ${m4[m4.target]} compiled!`, msg: `Modified ${m4.target} through p because the target int is non-const.` };
+        }
+      } else {
+        if (cfg.ptrConst) {
+          m4.lastAction = { ok: false, title: 'Compile Error: assignment of read-only variable p', msg: `Cannot execute p = &y because "*const" locks the pointer arrow itself.` };
+        } else {
+          m4.target = m4.target === 'x' ? 'y' : 'x';
+          m4.lastAction = { ok: true, title: `p = &${m4.target} compiled!`, msg: `Reseated pointer arrow to ${m4.target} because p itself is not const.` };
+        }
+      }
+      markComplete(3);
+      renderModule();
+    }
+
+    function renderModule4() {
+      const cfg = M4_MODES[m4.mode];
+      const lines = [
+        'int x = 10, y = 20;',
+        cfg.decl,
+        '*p = 99;                            // modify data',
+        'p = &y;                             // reassign arrow',
+      ];
+
+      return `
+        <div class="grid grid-cols-1 xl:grid-cols-12 gap-6">
+          <div class="xl:col-span-7 bg-surface border border-border rounded-2xl p-5 lg:p-6 flex flex-col">
+            <div class="text-xs font-mono text-zinc-400 mb-3">SELECT const COMBINATION (READ RIGHT → LEFT)</div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-6">
+              ${M4_MODES.map((m, i) => `
+                <button onclick="m4SelectMode(${i})"
+                  class="px-3 py-2.5 rounded-lg text-xs font-mono text-left border transition cursor-pointer
+                  ${m4.mode === i ? 'bg-indigo-500/15 border-indigo-500/50 text-indigo-200' : 'bg-canvas border-border text-zinc-400 hover:text-zinc-200'}">
+                  ${escapeHtml(m.decl.replace(' = &x;', ''))}
+                </button>
+              `).join('')}
+            </div>
+
+            <div class="grid grid-cols-2 gap-4 max-w-md mx-auto w-full">
+              <div class="rounded-xl border p-4 ${cfg.dataConst ? 'border-rose-500/50 bg-rose-500/10' : 'border-emerald-500/40 bg-emerald-500/5'}">
+                <div class="flex justify-between text-[10px] font-mono text-zinc-400">
+                  <span>0x1000</span><span>${cfg.dataConst ? '🔒 LOCKED' : '✎ MUTABLE'}</span>
+                </div>
+                <div class="text-xs font-mono text-zinc-300 mt-2">target: *p (${m4.target})</div>
+                <div class="text-2xl font-mono font-bold text-zinc-100 mt-1">${m4[m4.target]}</div>
+              </div>
+              <div class="rounded-xl border p-4 ${cfg.ptrConst ? 'border-rose-500/50 bg-rose-500/10' : 'border-emerald-500/40 bg-emerald-500/5'}">
+                <div class="flex justify-between text-[10px] font-mono text-zinc-400">
+                  <span>0x1008</span><span>${cfg.ptrConst ? '🔒 LOCKED' : '✎ MUTABLE'}</span>
+                </div>
+                <div class="text-xs font-mono text-zinc-300 mt-2">arrow: p</div>
+                <div class="text-lg font-mono font-bold text-zinc-100 mt-2">&amp;${m4.target}</div>
+              </div>
+            </div>
+
+            <div class="mt-5">
+              ${statusBanner(
+                m4.lastAction ? (m4.lastAction.ok ? 'ok' : 'error') : 'info',
+                m4.lastAction ? m4.lastAction.title : 'Right-to-Left Reading Rule (§7.5)',
+                m4.lastAction ? m4.lastAction.msg : cfg.rule
+              )}
+            </div>
+          </div>
+
+          <div class="xl:col-span-5 flex flex-col gap-5">
+            <div class="bg-surface border border-border rounded-2xl p-5">
+              <div class="text-xs font-mono text-zinc-400 mb-3">TEST MUTABILITY</div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <button onclick="m4Try('data')" class="px-3 py-2.5 rounded-lg text-xs font-mono bg-surface2 hover:bg-zinc-700 border border-border text-zinc-100 transition cursor-pointer">Modify data (*p = 99)</button>
+                <button onclick="m4Try('ptr')" class="px-3 py-2.5 rounded-lg text-xs font-mono bg-surface2 hover:bg-zinc-700 border border-border text-zinc-100 transition cursor-pointer">Reassign arrow (p = &amp;y)</button>
+              </div>
+            </div>
+            ${codeBlock(lines, m4.lastAction ? (m4.lastAction.title.includes('*p') ? 2 : 3) : 1, m4.lastAction ? (m4.lastAction.ok ? 'ok' : 'error') : 'active')}
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // MODULE 5: REFERENCES (LVALUE & RVALUE + MOVE)
+    // =========================================================================
+    function m5Tab(t) { m5.tab = t; renderModule(); }
+    function m5MutateR() {
+      m5.x = m5.x === 10 ? 25 : 10;
+      m5.rStatus = { type: 'ok', msg: `Executed r = ${m5.x}. Because r IS x (same address 0x1000), x updated immediately.` };
+      markComplete(4);
+      renderModule();
+    }
+    function m5ReseatR() {
+      m5.rStatus = { type: 'error', msg: 'Compile / Logic Error: A C++ reference cannot be reseated after initialization! r = y assigns the value 55 to x; it does NOT rebind r to y.' };
+      markComplete(4);
+      renderModule();
+    }
+    function m5Vec(mode) {
+      m5.vecMode = mode;
+      markComplete(4);
+      renderModule();
+    }
+
+    function renderModule5() {
+      const lvalueCode = [
+        'int x = 10;                         // 0x1000',
+        'int y = 55;                         // 0x1004',
+        'int& r = x;                         // permanent alias to x',
+        'r = 25;                             // mutates x (0x1000)',
+        'r = &y;                             // ERROR: cannot reseat',
+      ];
+      const moveCode = [
+        'Vector v1 {1, 2, 3, 4};             // elem -> 0x5000',
+        'Vector v2 = v1;                     // deep copy (new heap)',
+        'Vector v2 = std::move(v1);          // T&& steals elem*',
+        '// v1.elem is now nullptr!',
+      ];
+
+      return `
+        <div class="flex gap-2 mb-5">
+          <button onclick="m5Tab('lvalue')" class="px-4 py-2 rounded-lg text-xs font-mono border transition cursor-pointer ${m5.tab === 'lvalue' ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300' : 'bg-surface border-border text-zinc-400'}">Part A · Lvalue Ref (T&amp;)</button>
+          <button onclick="m5Tab('rvalue')" class="px-4 py-2 rounded-lg text-xs font-mono border transition cursor-pointer ${m5.tab === 'rvalue' ? 'bg-indigo-500/15 border-indigo-500/40 text-indigo-300' : 'bg-surface border-border text-zinc-400'}">Part B · Rvalue Ref &amp; Move (T&amp;&amp;)</button>
+        </div>
+
+        ${m5.tab === 'lvalue' ? `
+          <div class="grid grid-cols-1 xl:grid-cols-12 gap-6">
+            <div class="xl:col-span-7 bg-surface border border-border rounded-2xl p-6">
+              <div class="grid grid-cols-2 gap-4 max-w-md mx-auto">
+                <div class="rounded-xl border-2 border-emerald-500/60 bg-emerald-500/10 p-4">
+                  <div class="flex justify-between text-[10px] font-mono text-emerald-300/80 mb-1">
+                    <span>0x1000</span><span>WELDED ALIAS</span>
+                  </div>
+                  <div class="text-xs font-mono text-zinc-200">int <span class="font-bold">x</span> &amp; int&amp; <span class="text-emerald-300 font-bold">r</span></div>
+                  <div class="text-3xl font-mono font-bold text-zinc-100 mt-2">${m5.x}</div>
+                </div>
+                <div class="rounded-xl border border-border bg-canvas p-4">
+                  <div class="flex justify-between text-[10px] font-mono text-zinc-500 mb-1">
+                    <span>0x1004</span><span>4 bytes</span>
+                  </div>
+                  <div class="text-xs font-mono text-zinc-400">int <span class="text-zinc-100 font-bold">y</span></div>
+                  <div class="text-3xl font-mono font-bold text-zinc-100 mt-2">${m5.y}</div>
+                </div>
+              </div>
+              <div class="mt-6">${statusBanner(m5.rStatus.type, m5.rStatus.type === 'error' ? 'Cannot Reseat Reference' : 'Lvalue Reference (§7.7.1)', m5.rStatus.msg)}</div>
+            </div>
+            <div class="xl:col-span-5 flex flex-col gap-5">
+              <div class="bg-surface border border-border rounded-2xl p-5 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <button onclick="m5MutateR()" class="px-3 py-2.5 rounded-lg text-xs font-mono bg-emerald-500/15 border border-emerald-500/40 text-emerald-200 transition cursor-pointer">Mutate r = ${m5.x === 10 ? 25 : 10}</button>
+                <button onclick="m5ReseatR()" class="px-3 py-2.5 rounded-lg text-xs font-mono bg-surface2 hover:bg-rose-500/20 border border-border hover:border-rose-500/40 text-rose-300 transition cursor-pointer">Try reseat r = &amp;y</button>
+              </div>
+              ${codeBlock(lvalueCode, m5.rStatus.type === 'error' ? 4 : 3, m5.rStatus.type === 'error' ? 'error' : 'ok')}
+            </div>
+          </div>
+        ` : `
+          <div class="grid grid-cols-1 xl:grid-cols-12 gap-6">
+            <div class="xl:col-span-7 bg-surface border border-border rounded-2xl p-6">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-5">
+                <div class="rounded-xl border border-border bg-canvas p-4 font-mono text-xs">
+                  <div class="text-zinc-500 mb-1">Vector v1</div>
+                  <div>sz: <span class="text-zinc-100">${m5.vecMode === 'move' ? 0 : 4}</span></div>
+                  <div>elem: <span class="${m5.vecMode === 'move' ? 'text-amber-400' : 'text-indigo-400'}">${m5.vecMode === 'move' ? 'nullptr' : '0x5000'}</span></div>
+                </div>
+                <div class="rounded-xl border border-indigo-500/40 bg-indigo-500/10 p-4 font-mono text-xs ${m5.vecMode === 'initial' ? 'opacity-30' : ''}">
+                  <div class="text-indigo-300 mb-1">Vector v2</div>
+                  <div>sz: <span class="text-zinc-100">${m5.vecMode === 'initial' ? '-' : 4}</span></div>
+                  <div>elem: <span class="text-indigo-300">${m5.vecMode === 'copy' ? '0x6000 (clone)' : m5.vecMode === 'move' ? '0x5000 (stolen)' : '-'}</span></div>
+                </div>
+              </div>
+              <div class="space-y-2 font-mono text-xs">
+                <div class="p-3 rounded-lg border border-border bg-canvas flex items-center justify-between">
+                  <span class="text-zinc-500">HEAP 0x5000</span>
+                  <span class="text-zinc-100">[ 1 | 2 | 3 | 4 ]</span>
+                  <span class="text-[10px] ${m5.vecMode === 'move' ? 'text-emerald-400' : 'text-indigo-400'}">${m5.vecMode === 'move' ? 'owned by v2' : 'owned by v1'}</span>
+                </div>
+                ${m5.vecMode === 'copy' ? `
+                <div class="p-3 rounded-lg border border-indigo-500/40 bg-indigo-500/5 flex items-center justify-between">
+                  <span class="text-zinc-500">HEAP 0x6000</span>
+                  <span class="text-zinc-100">[ 1 | 2 | 3 | 4 ]</span>
+                  <span class="text-[10px] text-indigo-300">copied for v2</span>
+                </div>` : ''}
+              </div>
+              <div class="mt-5">
+                ${statusBanner(
+                  m5.vecMode === 'move' ? 'ok' : 'info',
+                  m5.vecMode === 'move' ? 'O(1) Move via T&&' : m5.vecMode === 'copy' ? 'O(n) Deep Copy' : 'Initial Handle',
+                  m5.vecMode === 'move'
+                    ? 'std::move(v1) casts v1 to an rvalue reference (Vector&&). v2 steals 0x5000 directly and sets v1.elem = nullptr so destruction is safe.'
+                    : m5.vecMode === 'copy'
+                      ? 'Copying duplicates the entire heap buffer so v1 and v2 remain independent.'
+                      : 'Click Copy or Move below to compare memory allocation.'
+                )}
+              </div>
+            </div>
+            <div class="xl:col-span-5 flex flex-col gap-5">
+              <div class="bg-surface border border-border rounded-2xl p-5 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <button onclick="m5Vec('copy')" class="px-3 py-2.5 rounded-lg text-xs font-mono bg-surface2 hover:bg-indigo-500/20 border border-border text-zinc-100 transition cursor-pointer">Copy (v2 = v1)</button>
+                <button onclick="m5Vec('move')" class="px-3 py-2.5 rounded-lg text-xs font-mono bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-200 transition cursor-pointer">Move (std::move)</button>
+              </div>
+              ${codeBlock(moveCode, m5.vecMode === 'move' ? 2 : m5.vecMode === 'copy' ? 1 : 0, m5.vecMode === 'move' ? 'ok' : 'active')}
+            </div>
+          </div>
+        `}
+      `;
+    }
+
+    // =========================================================================
+    // MODULE 6: POINTERS VS REFS ARENA (QUIZ)
+    // =========================================================================
+    function m6Answer(choice) {
+      const q = QUIZ[m6.index];
+      const first = m6.answered[m6.index] === undefined;
+      m6.answered[m6.index] = choice;
+      if (first && choice === q.answer) m6.score++;
+      if (Object.keys(m6.answered).length === QUIZ.length) markComplete(5);
+      renderModule();
+    }
+
+    function m6Goto(i) {
+      m6.index = i;
+      renderModule();
+    }
+
+    function renderModule6() {
+      const q = QUIZ[m6.index];
+      const chosen = m6.answered[m6.index];
+      const isRight = chosen === q.answer;
+      const opts = ['T*', 'T&', 'const T&', 'T&&'];
+
+      return `
+        <div class="max-w-3xl mx-auto bg-surface border border-border rounded-2xl p-6 lg:p-8">
+          <div class="flex items-center justify-between mb-6">
+            <span class="text-xs font-mono text-zinc-400">SCENARIO ${m6.index + 1} / ${QUIZ.length}</span>
+            <span class="text-xs font-mono text-emerald-400">SCORE: ${m6.score} / ${QUIZ.length}</span>
+          </div>
+
+          <p class="text-base lg:text-lg text-zinc-100 font-medium leading-relaxed mb-6">${escapeHtml(q.q)}</p>
+
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
+            ${opts.map(opt => {
+              let cls = 'bg-canvas border-border text-zinc-200 hover:border-indigo-500/50';
+              if (chosen === opt) {
+                cls = isRight
+                  ? 'bg-emerald-500/15 border-emerald-500/60 text-emerald-300'
+                  : 'bg-rose-500/15 border-rose-500/60 text-rose-300';
+              }
+              return `<button onclick="m6Answer('${opt}')" class="py-3 px-4 rounded-xl border font-mono text-sm font-semibold transition cursor-pointer ${cls}">${escapeHtml(opt)}</button>`;
+            }).join('')}
+          </div>
+
+          ${chosen ? statusBanner(isRight ? 'ok' : 'error', isRight ? 'Correct!' : `Not quite — expected ${q.answer}`, q.why) : ''}
+
+          <div class="flex items-center justify-between mt-6 pt-5 border-t border-border">
+            <button onclick="m6Goto(${Math.max(0, m6.index - 1)})" ${m6.index === 0 ? 'disabled' : ''} class="px-3 py-1.5 rounded-lg text-xs font-mono border border-border bg-surface2 disabled:opacity-30 cursor-pointer">← Prev</button>
+            <div class="flex gap-1.5">
+              ${QUIZ.map((_, i) => `
+                <button onclick="m6Goto(${i})" class="w-2.5 h-2.5 rounded-full cursor-pointer ${i === m6.index ? 'bg-indigo-400' : m6.answered[i] === QUIZ[i].answer ? 'bg-emerald-500' : 'bg-zinc-700'}"></button>
+              `).join('')}
+            </div>
+            <button onclick="m6Goto(${Math.min(QUIZ.length - 1, m6.index + 1)})" ${m6.index === QUIZ.length - 1 ? 'disabled' : ''} class="px-3 py-1.5 rounded-lg text-xs font-mono border border-border bg-surface2 disabled:opacity-30 cursor-pointer">Next →</button>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // MAIN RENDER DISPATCH
+    // =========================================================================
+    function renderModule() {
+      const container = document.getElementById('module-container');
+      const renderers = [
+        renderModule1,
+        renderModule2,
+        renderModule3,
+        renderModule4,
+        renderModule5,
+        renderModule6,
+      ];
+      container.innerHTML = renderers[currentModule]();
+    }
+
+    function renderAll() {
+      renderChrome();
+      renderModule();
+    }
+
+    window.addEventListener('DOMContentLoaded', renderAll);
+  </script>
+</body>
+</html>
