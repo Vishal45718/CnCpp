@@ -17,5 +17,13 @@ export function pointerArithmetic(index: number, stepBytes: number, base = 0x200
 }
 
 export function quizScore(answers: Array<number | undefined>, key: number[]) {
-  return answers.reduce((score, answer, index) => score + Number(answer === key[index]), 0);
+  let score = 0;
+  for (let index = 0; index < answers.length; index += 1) {
+    const answer = answers[index];
+    const expected = key[index];
+    if (answer !== undefined && expected !== undefined && answer === expected) {
+      score += 1;
+    }
+  }
+  return score;
 }
